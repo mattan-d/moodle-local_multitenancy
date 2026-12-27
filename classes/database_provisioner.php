@@ -34,6 +34,15 @@ class database_provisioner {
     /** @var string[] DB types that can be cloned via pg_dump/psql. */
     private const POSTGRES_FAMILY = ['pgsql'];
 
+    /** @var string[] Plugin tables whose parent rows must not be inherited by a new tenant. */
+    private const TENANT_LOCAL_TABLES = [
+        'local_rhssosync_log',
+        'local_rhssosync_runs',
+        'local_rhssosync_conflicts',
+        'local_rhssosync_users',
+        'local_rhssosync_groups',
+    ];
+
     /**
      * @param \stdClass $tenant Tenant row from local_multitenancy_tenant.
      * @param bool $copycourses
@@ -1560,6 +1569,24 @@ class database_provisioner {
             return ['state' => 'error', 'detail' => 'Failed to clean copied users: ' . $err];
         }
         self::mysql_delete_oauth2_linked_logins($conn, $prefix, true);
+        foreach (self::TENANT_LOCAL_TABLES as $name) {
+            $table = $prefix . $name;
+            $exists = $conn->query(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '" .
+                $conn->real_escape_string($table) . "'"
+            );
+            $found = $exists && $exists->num_rows > 0;
+            if ($exists) {
+                $exists->close();
+            }
+            if ($found && !$conn->query('DELETE FROM `' . str_replace('`', '``', $table) . '`')) {
+                $err = $conn->error;
+                $conn->close();
+                return ['state' => 'error', 'detail' => 'Failed to clear ' . $name . ': ' . $err];
+            }
+        }
+        $pluginstable = '`' . str_replace('`', '``', $prefix . 'config_plugins') . '`';
+        $conn->query("DELETE FROM {$pluginstable} WHERE plugin = 'local_rhssosync' AND name LIKE 'selectedgroup%'");
         if (!$conn->query("UPDATE {$usertable} SET auth='manual', username='admin', password='{$hash}', deleted=0, suspended=0, confirmed=1 WHERE id=2")) {
             $err = $conn->error;
             $conn->close();
@@ -1605,6 +1632,25 @@ class database_provisioner {
             return ['state' => 'error', 'detail' => 'Failed to clean copied users: ' . $err];
         }
         self::pgsql_delete_oauth2_linked_logins($conn, $prefix, true);
+        foreach (self::TENANT_LOCAL_TABLES as $name) {
+            $table = $prefix . $name;
+            $exists = @pg_query_params(
+                $conn,
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1",
+                [$table]
+            );
+            $found = $exists && pg_num_rows($exists) > 0;
+            if ($exists) {
+                pg_free_result($exists);
+            }
+            if ($found && !@pg_query($conn, 'DELETE FROM ' . postgres_helper::quote_ident($table))) {
+                $err = pg_last_error($conn);
+                pg_close($conn);
+                return ['state' => 'error', 'detail' => 'Failed to clear ' . $name . ': ' . $err];
+            }
+        }
+        $pluginstable = postgres_helper::quote_ident($prefix . 'config_plugins');
+        @pg_query($conn, "DELETE FROM {$pluginstable} WHERE plugin = 'local_rhssosync' AND name LIKE 'selectedgroup%'");
         if (!@pg_query_params($conn, "UPDATE {$usertable} SET auth='manual', username='admin', password=$1, deleted=0, suspended=0, confirmed=1 WHERE id=2", [$hash])) {
             $err = pg_last_error($conn);
             pg_close($conn);

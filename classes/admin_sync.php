@@ -178,6 +178,10 @@ class admin_sync {
             if ($row->name === 'version') {
                 continue;
             }
+            // The RHSSO group selection is chosen separately in each tenant.
+            if ($row->plugin === 'local_rhssosync' && strpos((string) $row->name, 'selectedgroup') === 0) {
+                continue;
+            }
             $plugins[] = ['plugin' => $row->plugin, 'name' => $row->name, 'value' => $row->value];
         }
 

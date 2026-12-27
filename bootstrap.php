@@ -515,6 +515,10 @@ function local_multitenancy_apply_tenant(stdClass $cfg, array $tenant, bool $set
         // Keep parent and tenant sessions separate on same host.
         // Moodle prepends "MoodleSession" itself in its session manager.
         $cfg->sessioncookie = 'MT_' . (string) $tenant['shortcode'];
+        // Lets other plugins scope their data to the tenant applied to this request.
+        if (!defined('LOCAL_MULTITENANCY_ACTIVE_TENANT')) {
+            define('LOCAL_MULTITENANCY_ACTIVE_TENANT', (string) $tenant['shortcode']);
+        }
     }
 
     $publicwww = null;
